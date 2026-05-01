@@ -1,0 +1,252 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>Hair Liberation: Side Growth</title>
+<style>
+  :root{
+    --bg:#050509; --cyan:#00e5ff; --mag:#ff4fd8; --green:#38ff65; --white:#f4f4f4; --dim:#11131a;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;height:100%;background:#000;color:var(--white);font-family:monospace;overflow:hidden;touch-action:none}
+  #wrap{position:fixed;inset:0;display:grid;place-items:center;background:#000}
+  canvas{
+    width:min(100vw,56.25vh);
+    height:min(177.78vw,100vh);
+    image-rendering:pixelated;
+    image-rendering:crisp-edges;
+    background:#000;
+    border:2px solid var(--cyan);
+  }
+  #overlay{
+    position:fixed;inset:0;display:grid;place-items:center;
+    background:rgba(0,0,0,.84);z-index:5;text-align:center;padding:24px;
+  }
+  #overlay .box{max-width:420px;border:2px solid var(--cyan);padding:22px;background:#050509;box-shadow:0 0 0 4px #000,0 0 22px var(--cyan)}
+  h1{margin:0 0 10px;color:var(--mag);font-size:24px;letter-spacing:1px}
+  p{line-height:1.45;color:#ddd}
+  button{
+    font:700 18px monospace;background:#000;color:var(--green);
+    border:2px solid var(--green);padding:12px 18px;cursor:pointer
+  }
+  .hint{font-size:13px;color:#aaa;margin-top:14px}
+</style>
+</head>
+<body>
+<div id="wrap"><canvas id="game" width="360" height="640"></canvas></div>
+<div id="overlay">
+  <div class="box">
+    <h1>HAIR LIBERATION</h1>
+    <p>Арт-игра про причёски для лысеющих: волосы растут только по бокам и сзади. Собирай уход, длину и уверенность. Избегай плохого барбера.</p>
+    <button id="start">START</button>
+    <div class="hint">Мобильно: свайп/тап. Десктоп: ← → / Space</div>
+  </div>
+</div>
+<script>
+(() => {
+const c=document.getElementById('game'), x=c.getContext('2d');
+x.imageSmoothingEnabled=false;
+const W=c.width,H=c.height;
+const C={bg:'#050509',cyan:'#00e5ff',mag:'#ff4fd8',green:'#38ff65',white:'#f4f4f4',yellow:'#fff36b',red:'#ff3f5f',dim:'#11131a'};
+let started=false, muted=false, t=0, state='play', level=1, unlocked='ПОДКОВА';
+let score=0, conf=20, length=10, flow=10, style=0;
+let keys={}, touchX=null;
+const player={x:80,y:486,w:22,h:44,vx:0,vy:0,ground:true,dir:1,hair:0};
+let items=[], traps=[], particles=[];
+
+function reset(){
+  state='play'; score=0; conf=20; length=10; flow=10; style=0; level=1; unlocked='ПОДКОВА';
+  player.x=70; player.y=486; player.vx=0; player.vy=0; player.hair=0;
+  items=[]; traps=[]; particles=[];
+  spawnLevel();
+}
+function spawnLevel(){
+  items=[]; traps=[];
+  const types=['oil','comb','band','mirror','idea','oil','comb','band','idea'];
+  for(let i=0;i<types.length;i++) items.push({x:70+i*95,y:420-(i%3)*45,type:types[i],got:false,bob:Math.random()*9});
+  for(let i=0;i<5;i++) traps.push({x:190+i*155,y:502,w:28,h:30,type:i%2?'fade':'barber'});
+}
+function beep(freq=440,dur=.06,type='square',vol=.04){
+  if(muted || !started) return;
+  const A=window.AudioContext||window.webkitAudioContext;
+  if(!window.ac) window.ac=new A();
+  const o=ac.createOscillator(), g=ac.createGain();
+  o.frequency.value=freq; o.type=type; g.gain.value=vol;
+  o.connect(g); g.connect(ac.destination); o.start();
+  g.gain.exponentialRampToValueAtTime(0.0001, ac.currentTime+dur);
+  o.stop(ac.currentTime+dur);
+}
+function music(){
+  if(!started || muted || !window.ac) return;
+  if(t%24===0){
+    const notes=[196,247,262,330,392,330,262,247];
+    beep(notes[Math.floor(t/24)%notes.length],.05,'square',.018);
+  }
+}
+function rect(px,py,w,h,col){x.fillStyle=col;x.fillRect(Math.round(px),Math.round(py),Math.round(w),Math.round(h))}
+function text(s,px,py,size=10,col=C.white,align='left'){
+  x.fillStyle=col;x.font=`${size}px monospace`;x.textAlign=align;x.fillText(s,Math.round(px),Math.round(py));
+}
+function frame(px,py,w,h,col=C.cyan){rect(px,py,w,2,col);rect(px,py+h-2,w,2,col);rect(px,py,2,h,col);rect(px+w-2,py,2,h,col)}
+function bar(px,py,w,val,col){frame(px,py,w,10,C.white);rect(px+2,py+2,(w-4)*Math.max(0,Math.min(100,val))/100,6,col)}
+function drawHead(cx,cy,scale=1,profile=false){
+  // bald scalp
+  rect(cx-8*scale,cy-14*scale,16*scale,18*scale,C.white);
+  rect(cx-10*scale,cy-8*scale,20*scale,15*scale,C.white);
+  // beard
+  rect(cx-8*scale,cy+4*scale,16*scale,10*scale,C.white);
+  rect(cx-5*scale,cy+12*scale,10*scale,4*scale,C.white);
+  // glasses
+  rect(cx-9*scale,cy-4*scale,6*scale,2*scale,C.bg); rect(cx+3*scale,cy-4*scale,6*scale,2*scale,C.bg); rect(cx-1*scale,cy-4*scale,2*scale,2*scale,C.bg);
+  // side/back hair only
+  const h=player.hair;
+  if(h>0){
+    rect(cx-13*scale,cy-8*scale,4*scale,20*scale,C.mag);
+    rect(cx+9*scale,cy-8*scale,4*scale,20*scale,C.mag);
+    rect(cx-7*scale,cy+13*scale,14*scale,4*scale,C.mag);
+  }
+  if(h>1){
+    rect(cx-14*scale,cy+6*scale,5*scale,22*scale,C.mag);
+    rect(cx+9*scale,cy+6*scale,5*scale,22*scale,C.mag);
+    rect(cx-5*scale,cy+17*scale,10*scale,18*scale,C.mag);
+  }
+  if(h>2){
+    rect(cx-4*scale,cy+28*scale,8*scale,18*scale,C.mag);
+    rect(cx-7*scale,cy+42*scale,14*scale,8*scale,C.mag);
+  }
+}
+function drawPlayer(){
+  const px=player.x, py=player.y;
+  // shadow
+  rect(px-12,py+42,48,4,'#07343a');
+  drawHead(px+12,py+5,1,false);
+  rect(px+2,py+20,22,25,C.cyan);
+  text('FLOW',px+0,py+34,7,C.bg);
+  rect(px-2,py+24,5,22,C.white); rect(px+24,py+24,5,22,C.white);
+  rect(px+4,py+45,7,20,C.white); rect(px+17,py+45,7,20,C.white);
+  rect(px+1,py+63,12,4,C.mag); rect(px+16,py+63,12,4,C.mag);
+}
+function drawItem(it){
+  if(it.got) return;
+  const y=it.y+Math.sin((t+it.bob)/12)*3;
+  frame(it.x-8,y-10,16,16,it.type==='idea'?C.green:C.cyan);
+  if(it.type==='oil'){rect(it.x-3,y-6,6,10,C.white);rect(it.x-2,y-9,4,3,C.mag)}
+  if(it.type==='comb'){for(let i=0;i<6;i++)rect(it.x-7+i*3,y-6,1,12,C.green)}
+  if(it.type==='band'){rect(it.x-6,y-5,12,10,C.mag);rect(it.x-3,y-2,6,4,C.bg)}
+  if(it.type==='mirror'){rect(it.x-5,y-7,10,12,C.cyan);rect(it.x-3,y-5,6,8,C.bg)}
+  if(it.type==='idea'){text('?',it.x-3,y+4,14,C.green)}
+}
+function drawTrap(tr){
+  frame(tr.x,tr.y,tr.w,tr.h,C.red);
+  if(tr.type==='fade'){text('FADE',tr.x+3,tr.y+17,8,C.red)}
+  else {text('BAD',tr.x+5,tr.y+12,8,C.red);text('CUT',tr.x+5,tr.y+22,8,C.red)}
+}
+function collide(a,b){return a.x < b.x+b.w && a.x+a.w > b.x && a.y < b.y+b.h && a.y+a.h > b.y}
+function particlesAt(px,py,col){
+  for(let i=0;i<8;i++) particles.push({x:px,y:py,vx:(Math.random()-.5)*3,vy:-Math.random()*3,col,life:30});
+}
+function update(){
+  t++; music();
+  if(state!=='play') return;
+  let move=0;
+  if(keys.ArrowLeft||keys.KeyA) move=-1;
+  if(keys.ArrowRight||keys.KeyD) move=1;
+  player.vx=move*2.2;
+  player.x+=player.vx;
+  player.vy+=0.35; player.y+=player.vy;
+  if(player.y>486){player.y=486;player.vy=0;player.ground=true}
+  if(player.x<14) player.x=14;
+  const endX=900;
+  // camera target is implicit
+  items.forEach(it=>{
+    if(!it.got && Math.abs((player.x+11)-it.x)<18 && Math.abs((player.y+20)-it.y)<32){
+      it.got=true; score+=10; conf+=8;
+      if(it.type==='oil') flow+=20;
+      if(it.type==='comb') flow+=12;
+      if(it.type==='band') style+=25;
+      if(it.type==='mirror') conf+=15;
+      if(it.type==='idea') length+=18;
+      player.hair=Math.min(3,Math.floor((length+style)/40));
+      beep(660,.07); particlesAt(it.x,it.y,C.green);
+    }
+  });
+  traps.forEach(tr=>{
+    if(collide({x:player.x,y:player.y,w:player.w,h:player.h},tr)){
+      conf-=0.35; flow-=0.2;
+      if(t%12===0){beep(110,.04,'sawtooth',.03); particlesAt(player.x+11,player.y+20,C.red);}
+    }
+  });
+  if(player.x>endX || (conf>=90 && length>=65)){
+    state='clear';
+    unlocked = player.hair>=3 ? 'НИЗКИЙ ХВОСТ' : player.hair>=2 ? 'ДЛИННЫЙ ЗАТЫЛОК' : 'АККУРАТНЫЙ КОНТУР';
+    beep(523,.1); setTimeout(()=>beep(659,.1),90); setTimeout(()=>beep(784,.15),180);
+  }
+  particles.forEach(p=>{p.x+=p.vx;p.y+=p.vy;p.vy+=.08;p.life--});
+  particles=particles.filter(p=>p.life>0);
+}
+function cameraX(){
+  return Math.max(0, Math.min(580, player.x-120));
+}
+function drawWorld(){
+  const cam=cameraX();
+  rect(0,0,W,H,C.bg);
+  // grid bathroom / temple
+  for(let i=-cam%32;i<W;i+=32) rect(i,96,1,420,'#10242a');
+  for(let j=112;j<520;j+=32) rect(0,j,W,1,'#10242a');
+  // props
+  function sx(v){return v-cam}
+  frame(sx(35),150,70,82,C.cyan); text('HAIR',sx(48),175,12,C.cyan); text('IS',sx(58),192,12,C.cyan); text('DATA',sx(45),209,12,C.cyan);
+  frame(sx(130),395,65,55,C.green); text('BALANCE',sx(138),420,10,C.green); text(':)',sx(154),438,10,C.green);
+  frame(sx(520),170,64,70,C.mag); text('LONG',sx(535),198,11,C.white); text('&',sx(548),215,11,C.white); text('PROUD',sx(530),232,11,C.white);
+  frame(sx(675),130,75,75,C.cyan); text('GROW',sx(690),162,12,C.green); text('FLOW',sx(690),183,12,C.cyan); text('GLOW',sx(690),204,12,C.mag);
+  // shelves
+  rect(sx(640),255,120,4,C.mag); for(let i=0;i<5;i++) rect(sx(655+i*18),238,8,17,[C.cyan,C.mag,C.green,C.white][i%4]);
+  // floor platforms
+  rect(-cam,530,1100,4,C.cyan);
+  for(let i=-cam%24;i<W;i+=24) rect(i,534,12,4,C.mag);
+  items.forEach(it=>{x.save(); x.translate(-cam,0); drawItem(it); x.restore();});
+  traps.forEach(tr=>{x.save(); x.translate(-cam,0); drawTrap(tr); x.restore();});
+  x.save(); x.translate(-cam,0); drawPlayer(); x.restore();
+  particles.forEach(p=>rect(p.x-cam,p.y,2,2,p.col));
+}
+function drawHUD(){
+  rect(0,0,W,88,'#000');
+  frame(6,6,348,76,C.cyan);
+  drawHead(34,38,.9);
+  text('HAIR LIBERATION',80,26,17,C.mag);
+  text('SIDE GROWTH',80,47,14,C.cyan);
+  text('SCORE '+String(score).padStart(4,'0'),238,30,12,C.green);
+  text('CONF',80,70,9,C.white);bar(118,62,70,conf,C.green);
+  text('LEN',198,70,9,C.white);bar(226,62,55,length,C.mag);
+  text('FLOW',288,70,9,C.white);
+}
+function drawCards(){
+  rect(0,560,W,80,'#030304');
+  const cards=[['ДЛИНА',length,C.mag],['FLOW',flow,C.cyan],['УВЕРЕН.',conf,C.green],['СТИЛЬ',style,C.yellow]];
+  cards.forEach((a,i)=>{let px=8+i*88;frame(px,570,80,58,a[2]);text(a[0],px+8,590,10,C.white);bar(px+8,606,62,a[1],a[2]);});
+}
+function drawClear(){
+  rect(18,140,324,190,'#000'); frame(18,140,324,190,C.green);
+  text('STAGE CLEAR!',180,185,30,C.white,'center');
+  text('NEW STYLE UNLOCKED',180,222,16,C.green,'center');
+  text(unlocked,180,258,18,C.mag,'center');
+  text('БАЛАНС = СВОБОДА',180,292,13,C.cyan,'center');
+  text('TAP / SPACE — ЕЩЁ РАЗ',180,318,10,C.white,'center');
+}
+function draw(){
+  drawWorld(); drawHUD(); drawCards();
+  if(state==='clear') drawClear();
+}
+function loop(){update();draw();requestAnimationFrame(loop)}
+document.getElementById('start').onclick=()=>{started=true;document.getElementById('overlay').style.display='none';reset();beep(330,.08);};
+window.addEventListener('keydown',e=>{keys[e.code]=true;if(e.code==='Space'){if(state==='clear')reset(); else if(player.ground){player.vy=-7;player.ground=false;beep(250,.04)}}});
+window.addEventListener('keyup',e=>keys[e.code]=false);
+c.addEventListener('pointerdown',e=>{touchX=e.clientX;if(state==='clear'){reset();return} if(player.ground){player.vy=-7;player.ground=false;beep(250,.04)}});
+c.addEventListener('pointermove',e=>{if(touchX==null)return; const dx=e.clientX-touchX; keys.ArrowRight=dx>12; keys.ArrowLeft=dx<-12;});
+c.addEventListener('pointerup',()=>{touchX=null;keys.ArrowLeft=false;keys.ArrowRight=false});
+spawnLevel(); loop();
+})();
+</script>
+</body>
+</html>
